@@ -500,7 +500,7 @@ html.settled :is(body>header,#home,#msg,.covered){visibility:hidden}
 .fav .nop+.nop{margin-left:-9px}
 /* The sheet "Актёры в кадре": the paused frame across, shimmering till it
    comes and swept by a light while its faces are being found; the faces
-   boxed, those surely someone solid, maybe dashed, not told dotted, the
+   boxed, those someone solid, not told dotted, the
    one picked in the accent, each hit well around it, a small face over a
    large one; under each the name of whom it was taken for, always on a
    phone, hovered on a desktop; under the frame, the callout of the face
@@ -519,7 +519,6 @@ html.settled :is(body>header,#home,#msg,.covered){visibility:hidden}
 .fbox{position:absolute;padding:0;border:1.5px solid #ffffffc0;border-radius:4px;background:none;cursor:pointer}
 .fbox.in{animation:pop .3s cubic-bezier(.2,.8,.2,1) backwards}
 .fbox::before{content:'';position:absolute;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
-.fbox.maybe{border-style:dashed}
 .fbox.none{border:1.5px dotted #ffffff70}
 .fbox.sel{border-width:2.5px;border-color:var(--ac);box-shadow:0 0 0 3px #ffb02040}
 .ftip{position:absolute;left:50%;top:calc(100% + 7px);z-index:1;display:flex;align-items:center;gap:4px;max-width:136px;height:22px;padding:0 8px 0 3px;border-radius:11px;background:#000000b8;color:#fff;font-size:11px;font-weight:600;line-height:1;white-space:nowrap;transform:translateX(calc(-50% + var(--dx,0px)));-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
@@ -4403,7 +4402,7 @@ function renderFaces() {
       const b = el('button', {
         className: 'fbox ' + (f.sure ? 'sure' : who ? 'maybe' : 'none') + (first ? ' in' : ''),
         ariaLabel: who ? who.name : 'Не узнан',
-      }, ...who ? [el('span', { className: 'ftip' }, facePhoto(who.photo || f.crop), el('span', {}, who.name + (f.sure ? '' : '?')))] : []);
+      }, ...who ? [el('span', { className: 'ftip' }, facePhoto(who.photo || f.crop), el('span', {}, who.name))] : []);
       Object.assign(b.style, {
         left: x1 / r.width * 100 + '%', top: y1 / r.height * 100 + '%',
         width: (x2 - x1) / r.width * 100 + '%', height: (y2 - y1) / r.height * 100 + '%',
@@ -4437,7 +4436,7 @@ function renderFaces() {
   call.replaceChildren(c);
 }
 
-// The callout of a face: whom it surely is; who it may be, one or two;
+// The callout of a face: whom it is, surely or most likely, told alike;
 // or none.
 function faceCallout(f) {
   const row = (who, part) => {
@@ -4446,12 +4445,10 @@ function faceCallout(f) {
     b.onclick = () => facesPerson(who);
     return b;
   };
-  if (f.sure && f.person) return el('div', { className: 'fc' }, row(f.person, f.person.character));
-  const rows = [f.person, ...f.alternatives || []].filter((x, i, a) => x && a.findIndex(y => y?.id == x.id) == i).slice(0, 2);
-  if (!rows.length) return el('div', { className: 'fc' }, el('div', { className: 'fr' }, facePhoto(f.crop),
+  const who = faceWho(f);
+  if (!who) return el('div', { className: 'fc' }, el('div', { className: 'fr' }, facePhoto(f.crop),
     el('span', { className: 'w' }, el('b', {}, 'Не узнали'), el('span', {}, 'Не похож ни на кого из актёров серии'))));
-  return el('div', { className: 'fc' }, el('small', {}, rows.length > 1 ? 'Похоже на одного из них' : 'Похоже на'),
-    ...rows.map(x => row(x, x.character)));
+  return el('div', { className: 'fc' }, row(who, who.character));
 }
 
 // The names under the boxes, the picked one's first, then the largest
