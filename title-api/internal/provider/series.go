@@ -267,6 +267,15 @@ func (c *Client) EpisodeStreams(
 		seriesEmbeds++
 		streams = append(streams, alternative...)
 	}
+	// No primary player plays the episode: its sections are title-api's
+	// own of the alternative player's video, or it is marked on it.
+	if !unmarkedSeen && len(episodeSections) == 0 && len(streams) > 0 {
+		if marked, duration := c.marked(externalMovieID, seasonNumber, episodeNumber); len(marked) > 0 {
+			episodeSections, sectionsDuration = marked, duration
+		} else if e, ok := c.alternativeUnmarked(externalMovieID, seasonNumber, episodeNumber, streams); ok {
+			unmarkedEpisodes = []UnmarkedEpisode{e}
+		}
+	}
 	if len(streams) > primaries {
 		logPrimaries(fmt.Sprintf("%s s%de%s", externalMovieID, seasonNumber, episodeNumber), movieHTML, len(embedURLs), primaries, streamErrors[:primaryErrors])
 	}

@@ -289,6 +289,12 @@ func (s *Service) markEpisode(ctx context.Context, source Source, e provider.Unm
 		log.Printf("marking %s: no subtitles to mark by", name)
 		s.keepTried(ctx, e, stateNoSubtitles, err, time.Time{})
 		return
+	// An alternative source not played (a page's streams asked for ahead)
+	// or a CDN that blocks the relay for now is no fault of the episode:
+	// it is marked with a playback later.
+	case errors.Is(err, provider.ErrNotPlayed), errors.Is(err, provider.ErrCDNBlocked):
+		log.Printf("marking %s: %v", name, err)
+		return
 	// A refused key, a spent balance, a limit or an overloaded API is no
 	// fault of the episode: the queue is dropped and the episodes are
 	// tried with the next playback.

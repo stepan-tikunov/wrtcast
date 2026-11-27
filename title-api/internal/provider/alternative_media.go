@@ -146,7 +146,9 @@ func (source *alternativeSource) headers(report PlaybackReport) MediaHeaders {
 
 // sections are the sections on the source's video once it is aligned with
 // the primary's; until then, whether that is under way, which the router
-// waits for at the start of a playback (see alignPending).
+// waits for at the start of a playback (see alignPending). With no primary
+// to align with, those title-api marked on its video, once they are, so a
+// playback marked meanwhile has them.
 func (source *alternativeSource) sections() ([]Section, bool) {
 	source.mu.Lock()
 	v := source.alignment
@@ -156,7 +158,7 @@ func (source *alternativeSource) sections() ([]Section, bool) {
 	since := source.alignAsked
 	source.mu.Unlock()
 	if v == nil {
-		return nil, false
+		return source.markedSections(), false
 	}
 	return v.state(source.duration(), since)
 }

@@ -119,8 +119,15 @@ func (c *Client) EpisodeToMark(ctx context.Context, externalMovieID string, seas
 }
 
 // Fetch loads a URL of the provider's players or their CDN, with the
-// session's User-Agent the signed URLs are bound to.
+// session's User-Agent the signed URLs are bound to; a relay link of the
+// alternative player's media through the relay (see fetchRelayed).
 func (c *Client) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
+	if id, link, relayed, err := c.relayLink(rawURL); relayed {
+		if err != nil {
+			return nil, err
+		}
+		return c.fetchRelayed(ctx, id, link)
+	}
 	current, err := c.currentSession()
 	if err != nil {
 		return nil, err
@@ -129,8 +136,12 @@ func (c *Client) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 	return body, err
 }
 
-// VideoSegments lists the segments of the lightest variant of a master.
+// VideoSegments lists the segments of the lightest variant of a master,
+// or of the lowest quality of an alternative source's.
 func (c *Client) VideoSegments(ctx context.Context, master string) ([]VideoSegment, error) {
+	if id, ok := c.mediaID(master); ok {
+		return c.alternativeSegments(ctx, id)
+	}
 	current, err := c.currentSession()
 	if err != nil {
 		return nil, err
