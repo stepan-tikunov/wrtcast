@@ -3,11 +3,14 @@ package grpcserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net/url"
 	"strings"
 	"time"
 
 	titlev1 "title-api/api/title/v1"
+	"title-api/internal/extsubs"
 	"title-api/internal/marking"
 	"title-api/internal/provider"
 	"title-api/internal/tmdb"
@@ -21,6 +24,9 @@ type Server struct {
 	client  *provider.Client
 	marking *marking.Service
 	tmdb    *tmdb.Service
+	// The subtitles found elsewhere, served under subsURL.
+	subs    *extsubs.Service
+	subsURL string
 }
 
 func New(client *provider.Client) *Server {
@@ -32,6 +38,47 @@ func New(client *provider.Client) *Server {
 func (s *Server) WithMarking(service *marking.Service) *Server {
 	s.marking = service
 	return s
+}
+
+// WithSubtitles has the streams of an episode whose players have no
+// subtitles offer those found on OpenSubtitles (see extsubs), served by
+// title-api under baseURL (/v1/subtitles/...).
+func (s *Server) WithSubtitles(subs *extsubs.Service, baseURL string) *Server {
+	s.subs, s.subsURL = subs, baseURL
+	return s
+}
+
+// The names of the subtitles found elsewhere, by language.
+var externalNames = map[string]string{"en": "English (OpenSubtitles)", "ru": "Русские (OpenSubtitles)"}
+
+// offerSubtitles adds the subtitles found elsewhere to the streams of an
+// episode, when none of its players has any and its series is matched
+// with TMDB: of each language not known to have none.
+func (s *Server) offerSubtitles(ctx context.Context, title string, season int32, episode string, streams []provider.MovieStream) {
+	if s.subs == nil {
+		return
+	}
+	for _, stream := range streams {
+		if len(stream.Subtitles) > 0 {
+			return
+		}
+	}
+	if !s.subs.Offered(ctx, title) {
+		return
+	}
+	var tracks []provider.SubtitleTrack
+	for _, language := range extsubs.Languages {
+		if s.subs.Missing(ctx, title, season, episode, language) {
+			continue
+		}
+		tracks = append(tracks, provider.SubtitleTrack{
+			ID: "os-" + language, Name: externalNames[language], Language: language,
+			PlaylistURL: fmt.Sprintf("%s/v1/subtitles/%s/%d/%s/%s.vtt", s.subsURL, url.PathEscape(title), season, url.PathEscape(strings.TrimSpace(episode)), language),
+		})
+	}
+	for index := range streams {
+		streams[index].Subtitles = append(append([]provider.SubtitleTrack(nil), streams[index].Subtitles...), tracks...)
+	}
 }
 
 // WithTmdb has the server match the titles whose details are asked for
@@ -124,6 +171,9 @@ func (s *Server) GetPlaybackStreams(
 			query.GetSeasonNumber(),
 			query.GetEpisodeNumber(),
 		)
+		if err == nil {
+			s.offerSubtitles(ctx, query.GetTitleId(), query.GetSeasonNumber(), query.GetEpisodeNumber(), streams)
+		}
 		if errors.Is(err, provider.ErrNotSeries) {
 			streams, err = s.client.Streams(ctx, query.GetTitleId())
 		}

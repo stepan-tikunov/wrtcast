@@ -17,6 +17,7 @@ import (
 	"time"
 
 	titlev1 "title-api/api/title/v1"
+	"title-api/internal/extsubs"
 	"title-api/internal/faces"
 	"title-api/internal/grpcserver"
 	"title-api/internal/marking"
@@ -97,11 +98,16 @@ func run() error {
 		return err
 	}
 	log.Printf("provider anti-bot session initialized for %s", client.ProviderURL())
+	var subs *extsubs.Service
 	if key := os.Getenv("OPENSUBTITLES_API_KEY"); key != "" {
-		if err := marks.UseSubtitles(ctx, externalSubtitles{matches: matches, client: opensubtitles.New(key, directClient())}); err != nil {
+		subs, err = extsubs.New(ctx, urlStore.DB(), opensubtitles.New(key, directClient()), seriesOf(matches), durationOf(marks))
+		if err != nil {
 			return err
 		}
-		log.Printf("marking finds subtitles on OpenSubtitles when a player has none")
+		if err := marks.UseSubtitles(ctx, subs); err != nil {
+			return err
+		}
+		log.Printf("subtitles are found on OpenSubtitles when a player has none")
 	}
 	go marks.Run(ctx, client)
 	go matches.Run(ctx)
@@ -156,6 +162,9 @@ func run() error {
 	}
 
 	service := grpcserver.New(client).WithMarking(marks).WithTmdb(matches)
+	if subs != nil {
+		service = service.WithSubtitles(subs, mediaBaseURL)
+	}
 	grpcServer := grpc.NewServer()
 	titlev1.RegisterTitleServiceServer(grpcServer, service)
 	healthServer := health.NewServer()
@@ -174,6 +183,7 @@ func run() error {
 		handler      runtime.HandlerFunc
 	}{
 		{http.MethodGet, "/v1/posters", posterHandler(client)},
+		{http.MethodGet, "/v1/subtitles/{title}/{season}/{episode}/{file}", subtitlesHandler(subs)},
 		{http.MethodGet, "/v1/tmdb/images/{size}/{file}", tmdbImageHandler(images)},
 		{http.MethodGet, "/v1/media/{id}/master.m3u8", masterPlaylistHandler(client)},
 		{http.MethodGet, "/v1/media/{id}/headers", mediaHeadersHandler(client)},

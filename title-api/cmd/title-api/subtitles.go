@@ -2,34 +2,33 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
-	"title-api/internal/opensubtitles"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+
+	"title-api/internal/extsubs"
+	"title-api/internal/marking"
 	"title-api/internal/tmdb"
 )
 
-// externalSubtitles find an episode's subtitles on OpenSubtitles by its
-// series' TMDB ID, once the series is matched with TMDB.
-type externalSubtitles struct {
-	matches *tmdb.Service
-	client  *opensubtitles.Client
+// seriesOf is the TMDB ID of a title matched with a series of TMDB's.
+func seriesOf(matches *tmdb.Service) func(context.Context, string) (uint64, bool) {
+	return func(ctx context.Context, title string) (uint64, bool) {
+		match, ok := matches.Match(ctx, title)
+		return match.ID, ok && match.Kind == tmdb.KindTV
+	}
 }
 
-func (x externalSubtitles) Find(ctx context.Context, title string, season int32, episode string) ([]func(context.Context) ([]byte, error), error) {
-	match, ok := x.matches.Match(ctx, title)
-	if !ok || match.Kind != tmdb.KindTV {
-		return nil, nil
+// durationOf is the length of an episode's video marked by title-api.
+func durationOf(marks *marking.Service) func(string, int32, string) float64 {
+	return func(title string, season int32, episode string) float64 {
+		_, duration := marks.Sections(title, season, episode)
+		return duration
 	}
-	found, err := x.client.Episode(ctx, match.ID, season, episode)
-	if err != nil {
-		return nil, err
-	}
-	files := make([]func(context.Context) ([]byte, error), 0, len(found))
-	for _, candidate := range found {
-		files = append(files, func(ctx context.Context) ([]byte, error) { return x.client.Download(ctx, candidate.FileID) })
-	}
-	return files, nil
 }
 
 // directClient asks OpenSubtitles directly, not through the proxy the
@@ -38,4 +37,43 @@ func directClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &http.Client{Transport: transport, Timeout: 30 * time.Second}
+}
+
+// subtitlesHandler serves GET /v1/subtitles/{title}/{season}/{episode}/{file},
+// file "en.vtt" or "ru.vtt": an episode's subtitles found on OpenSubtitles
+// as WebVTT, found on first request.
+func subtitlesHandler(subs *extsubs.Service) runtime.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request, pathParams map[string]string) {
+		if subs == nil {
+			http.Error(response, "no subtitles elsewhere", http.StatusNotFound)
+			return
+		}
+		season, err := strconv.ParseInt(pathParams["season"], 10, 32)
+		language, ok := strings.CutSuffix(pathParams["file"], ".vtt")
+		if err != nil || !ok || !known(language) {
+			http.Error(response, "invalid subtitles", http.StatusBadRequest)
+			return
+		}
+		data, err := subs.VTT(request.Context(), pathParams["title"], int32(season), pathParams["episode"], language)
+		switch {
+		case errors.Is(err, extsubs.ErrNone):
+			http.Error(response, err.Error(), http.StatusNotFound)
+			return
+		case err != nil:
+			http.Error(response, err.Error(), http.StatusBadGateway)
+			return
+		}
+		response.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		response.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = response.Write(data)
+	}
+}
+
+func known(language string) bool {
+	for _, x := range extsubs.Languages {
+		if x == language {
+			return true
+		}
+	}
+	return false
 }
