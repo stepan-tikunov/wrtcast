@@ -81,6 +81,8 @@ type Service struct {
 	mu    sync.Mutex
 	queue []provider.UnmarkedEpisode
 	wake  chan struct{}
+	// Where subtitles are found when an episode's player has none.
+	external ExternalSubtitles
 }
 
 func New(ctx context.Context, db *sql.DB) (*Service, error) {
@@ -361,6 +363,9 @@ func (s *Service) mark(ctx context.Context, source Source, client anthropic.Clie
 		duration = max(duration, segment.Start+segment.Duration)
 	}
 	cues, err := subtitles(ctx, source, e.Subtitles, duration)
+	if errors.Is(err, errNoSubtitles) {
+		cues, err = s.externalCues(ctx, e, duration)
+	}
 	if err != nil {
 		return nil, 0, m, marker.Result{}, err
 	}

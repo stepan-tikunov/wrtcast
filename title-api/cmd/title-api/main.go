@@ -21,6 +21,7 @@ import (
 	"title-api/internal/grpcserver"
 	"title-api/internal/marking"
 	"title-api/internal/music"
+	"title-api/internal/opensubtitles"
 	"title-api/internal/provider"
 	"title-api/internal/tmdb"
 
@@ -96,6 +97,12 @@ func run() error {
 		return err
 	}
 	log.Printf("provider anti-bot session initialized for %s", client.ProviderURL())
+	if key := os.Getenv("OPENSUBTITLES_API_KEY"); key != "" {
+		if err := marks.UseSubtitles(ctx, externalSubtitles{matches: matches, client: opensubtitles.New(key, directClient())}); err != nil {
+			return err
+		}
+		log.Printf("marking finds subtitles on OpenSubtitles when a player has none")
+	}
 	go marks.Run(ctx, client)
 	go matches.Run(ctx)
 	go images.Run(ctx)

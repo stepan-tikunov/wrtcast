@@ -34,6 +34,10 @@ services:
       # .env beside this file, never in the repository.
       MOVIE_PROVIDER_LOGIN: ${MOVIE_PROVIDER_LOGIN:-}
       MOVIE_PROVIDER_PASSWORD: ${MOVIE_PROVIDER_PASSWORD:-}
+      # An OpenSubtitles consumer's key ("under dev": 100 downloads a day
+      # without a sign-in): the episodes whose players have no subtitles
+      # are marked by those found there; empty, they aren't marked. In .env.
+      OPENSUBTITLES_API_KEY: ${OPENSUBTITLES_API_KEY:-}
     volumes:
       - title-api-state:/var/lib/title-api
 
