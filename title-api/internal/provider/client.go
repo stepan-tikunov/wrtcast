@@ -113,7 +113,7 @@ func (c *Client) Streams(ctx context.Context, externalMovieID string) ([]MovieSt
 		streams = append(streams, result.streams...)
 	}
 	if len(streams) > primaries {
-		logPrimaries(externalMovieID, len(embedURLs), primaries, streamErrors[:primaryErrors])
+		logPrimaries(externalMovieID, movieHTML, len(embedURLs), primaries, streamErrors[:primaryErrors])
 	}
 	if len(streams) == 0 {
 		if seriesEmbeds+seriesPlayers > 0 && seriesEmbeds == len(embedURLs) {
@@ -230,15 +230,41 @@ func (c *Client) streamFromHLS(
 
 // logPrimaries tells why a title played by its alternative players has
 // no primary ones, or fewer than its page names: none named, or each
-// one's error. The errors are dropped once an alternative player plays,
-// and title-api marks the primary players' videos alone.
-func logPrimaries(title string, named, played int, failures []error) {
-	switch {
-	case named == 0:
+// one's error, with the start of what its server answered, and the page's
+// tag naming the first. The errors are dropped once an alternative player
+// plays, and title-api marks the primary players' videos alone.
+func logPrimaries(title string, page []byte, named, played int, failures []error) {
+	if named == 0 {
 		log.Printf("primary players of %s: none on the page", title)
-	case played < named:
-		log.Printf("primary players of %s: %d of %d played: %v", title, played, named, errors.Join(failures...))
+		return
 	}
+	if played >= named {
+		return
+	}
+	var reasons []string
+	for _, failure := range failures {
+		reason := failure.Error()
+		var status *statusError
+		if errors.As(failure, &status) && len(status.body) > 0 {
+			reason += fmt.Sprintf(" %q", snippet(status.body, 0, 300))
+		}
+		reasons = append(reasons, reason)
+	}
+	tag := ""
+	if at := embedURLPattern.FindIndex(page); at != nil {
+		start := bytes.LastIndexByte(page[:at[0]], '<')
+		tag = snippet(page, max(start, at[0]-200), at[1]+200)
+	}
+	log.Printf("primary players of %s: %d of %d played: %s; the page names the first in %q", title, played, named, strings.Join(reasons, "; "), tag)
+}
+
+// snippet is data[from:to] within data, as valid UTF-8.
+func snippet(data []byte, from, to int) string {
+	from, to = max(from, 0), min(to, len(data))
+	if from >= to {
+		return ""
+	}
+	return strings.ToValidUTF8(string(data[from:to]), "")
 }
 
 func appendDynamicMarker(hlsURL, marker string) string {

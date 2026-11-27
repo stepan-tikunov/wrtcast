@@ -268,7 +268,7 @@ func (c *Client) EpisodeStreams(
 		streams = append(streams, alternative...)
 	}
 	if len(streams) > primaries {
-		logPrimaries(fmt.Sprintf("%s s%de%s", externalMovieID, seasonNumber, episodeNumber), len(embedURLs), primaries, streamErrors[:primaryErrors])
+		logPrimaries(fmt.Sprintf("%s s%de%s", externalMovieID, seasonNumber, episodeNumber), movieHTML, len(embedURLs), primaries, streamErrors[:primaryErrors])
 	}
 	if len(streams) > 0 {
 		if providerMarked && len(unmarkedEpisodes) > 0 && unmarkedEpisodes[0].Season == seasonNumber && unmarkedEpisodes[0].Episode == episodeNumber {
