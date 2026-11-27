@@ -102,3 +102,43 @@ func TestExternalCues(t *testing.T) {
 		t.Fatalf("none fits: %v", err)
 	}
 }
+
+// The episodes marked whose intro's end wasn't found are forgotten once.
+func TestRetryIntroEnds(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	ctx := context.Background()
+	for _, x := range []struct {
+		episode string
+		result  map[string]any
+	}{
+		{"1", map[string]any{"errors": map[string]string{"intro_end": "frame 0 of 54"}}},
+		{"2", map[string]any{"errors": map[string]string{}}},
+	} {
+		if err := s.store.done(ctx, provider.UnmarkedEpisode{Title: "t", Season: 1, Episode: x.episode}, nil, 1300, "m", 0, x.result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.store.setSetting(ctx, "retry_intro_ends", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.retryIntroEnds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.store.episode(ctx, "t", 1, "1"); ok {
+		t.Fatal("kept the one without its intro's end")
+	}
+	if _, ok, _ := s.store.episode(ctx, "t", 1, "2"); !ok {
+		t.Fatal("forgot one marked whole")
+	}
+	if err := s.store.done(ctx, provider.UnmarkedEpisode{Title: "t", Season: 1, Episode: "3"}, nil, 1300, "m", 0,
+		map[string]any{"errors": map[string]string{"intro_end": "frame 0 of 9"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.retryIntroEnds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.store.episode(ctx, "t", 1, "3"); !ok {
+		t.Fatal("forgot twice")
+	}
+}

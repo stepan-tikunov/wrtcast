@@ -43,7 +43,26 @@ func openStore(ctx context.Context, db *sql.DB) (*store, error) {
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, fmt.Errorf("initialize marking state: %w", err)
 	}
-	return &store{db: db}, nil
+	s := &store{db: db}
+	if err := s.retryIntroEnds(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// retryIntroEnds forgets, once, the episodes marked whose intro was found
+// but not its end: the model took the credits over the episode's first
+// scene (The Office's) for the intro's, which ran past the frames shown,
+// and the intro was left out; they are marked again when played.
+func (s *store) retryIntroEnds(ctx context.Context) error {
+	done, err := s.setting(ctx, "retry_intro_ends")
+	if err != nil || done != "" {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM marking_episodes WHERE state = ? AND result LIKE '%"intro_end":"frame 0 of %'`, stateDone); err != nil {
+		return err
+	}
+	return s.setSetting(ctx, "retry_intro_ends", "1")
 }
 
 func (s *store) setting(ctx context.Context, key string) (string, error) {
