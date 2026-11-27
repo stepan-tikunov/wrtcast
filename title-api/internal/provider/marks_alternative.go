@@ -8,30 +8,135 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 // An episode no primary player plays is marked on the alternative
-// player's video: the episode played alone, as the ones after it have no
-// source until they are asked for, and only once the router plays it, so
-// that a page's streams asked for ahead open no playback socket. Its
-// segments and subtitles come through the relay: the segments kept on
-// disk, else from the CDN as a seek preview's (no part of the playback
-// the player's site is told of), the lightest quality.
+// player's video, as the primary player's are: the episode played and the
+// two after it in the player's catalog. Marking prepares each (Prepare):
+// the source the router plays of it, any dub, if it does within
+// routerWait; else one of title-api's own, its playback asked for and
+// resolved as the router would, and ended once marked. The segments and
+// subtitles come through the relay: the segments kept on disk, else from
+// the CDN as a seek preview's (no part of the playback the player's site
+// is told of), the lowest quality.
 
-// ErrNotPlayed: the alternative source of an episode to mark was not
-// played within notPlayedWait, so it is not resolved; no fault of the
-// episode's, it is marked when played.
-var ErrNotPlayed = errors.New("the alternative source was not played")
-
-// How long marking waits for the router to play an alternative source,
-// looking every notPlayedPoll.
+// How long marking waits for the router to play the episode played, and
+// how often it looks.
 var (
-	notPlayedWait = 90 * time.Second
-	notPlayedPoll = 3 * time.Second
+	routerWait = 20 * time.Second
+	routerPoll = 2 * time.Second
 )
+
+// alternativeEpisode is an episode of an alternative player's catalog.
+type alternativeEpisode struct {
+	season  int32
+	episode string
+}
+
+// after are the episodes of the catalog after one, ahead at most, in the
+// order of their seasons and numbers, those with a file alone.
+func (catalog alternativeCatalog) after(season int32, episode string, ahead int) []alternativeEpisode {
+	var all []alternativeEpisode
+	for seasonKey, episodes := range catalog.episodes() {
+		number, err := strconv.ParseInt(seasonKey, 10, 32)
+		if err != nil {
+			continue
+		}
+		for episodeKey, translations := range episodes {
+			for _, file := range translations {
+				if file.ID > 0 && strings.TrimSpace(episodeKey) != "" {
+					all = append(all, alternativeEpisode{season: int32(number), episode: strings.TrimSpace(episodeKey)})
+					break
+				}
+			}
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].season != all[j].season {
+			return all[i].season < all[j].season
+		}
+		return episodeNumberLess(all[i].episode, all[j].episode)
+	})
+	for index, e := range all {
+		if e.season == season && e.episode == strings.TrimSpace(episode) {
+			return all[index+1 : min(len(all), index+1+ahead)]
+		}
+	}
+	return nil
+}
+
+// alternativeUnmarkedEpisodes are the episode played, on the first
+// alternative stream of streams, and the ones after it of the player's
+// catalog, which have no source yet.
+func (c *Client) alternativeUnmarkedEpisodes(title string, season int32, episode string, streams []MovieStream, player string, next []alternativeEpisode) []UnmarkedEpisode {
+	e, ok := c.alternativeUnmarked(title, season, episode, streams)
+	if !ok {
+		return nil
+	}
+	e.Player = player
+	result := []UnmarkedEpisode{e}
+	for _, x := range next {
+		result = append(result, UnmarkedEpisode{Title: title, Season: x.season, Episode: x.episode, Player: player})
+	}
+	return result
+}
+
+// Prepare makes an episode to mark ready: one of the alternative player's
+// gets its source, the router's or title-api's own, resolved (see above);
+// done ends title-api's own once marked, never the router's. One of a primary player's is
+// ready as it is.
+func (c *Client) Prepare(ctx context.Context, e UnmarkedEpisode) (UnmarkedEpisode, func(), error) {
+	done := func() {}
+	if e.Player == "" {
+		return e, done, nil
+	}
+	// The router's source of it, if it plays one within routerWait. One it
+	// doesn't is not title-api's to resolve and end: it may play it later.
+	if id, ok := c.mediaID(e.Master); ok {
+		if entry, err := c.masters.entry(id); err == nil && entry.source != nil {
+			deadline := time.Now().Add(routerWait)
+			for {
+				if played, id := c.masters.played(entry.source.media); played != nil {
+					e.Master = c.mediaBaseURL + "/v1/media/" + id + "/master.m3u8"
+					return e, done, nil
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return e, done, ctx.Err()
+				case <-time.After(routerPoll):
+				}
+			}
+		}
+	}
+	// title-api's own: an episode ahead, one the router doesn't play, or
+	// one whose source is gone (a restart).
+	streams, err := c.alternativeStreams(ctx, e.Title, e.Player, e.Season, e.Episode)
+	if err != nil {
+		return e, done, err
+	}
+	prepared, ok := c.alternativeUnmarked(e.Title, e.Season, e.Episode, streams)
+	if !ok {
+		return e, done, ErrMasterNotFound
+	}
+	prepared.Player = e.Player
+	e = prepared
+	id, _ := c.mediaID(e.Master)
+	entry, err := c.masters.entry(id)
+	if err != nil {
+		return e, done, err
+	}
+	if _, err := entry.playlist(ctx); err != nil {
+		return e, done, err
+	}
+	return e, entry.source.end, nil
+}
 
 // The longest a video may differ from the one marked by title-api and
 // still take its sections as they are (see alternativeSource.sections).
@@ -71,8 +176,9 @@ func (c *Client) mediaID(master string) (string, bool) {
 	return id, ok && id != "" && !strings.Contains(id, "/")
 }
 
-// alternativeSegments are the segments of the lightest quality of an
-// alternative source, as short links, once the router has played it.
+// alternativeSegments are the segments of the lowest quality of an
+// alternative source, as short links, the source resolved first if it is
+// not yet.
 func (c *Client) alternativeSegments(ctx context.Context, id string) ([]VideoSegment, error) {
 	entry, err := c.masters.entry(id)
 	if err != nil {
@@ -81,22 +187,8 @@ func (c *Client) alternativeSegments(ctx context.Context, id string) ([]VideoSeg
 	if entry.source == nil {
 		return nil, ErrMasterNotFound
 	}
-	// The router plays the dub it prefers: any dub of the file will do,
-	// they share the page's media state.
-	deadline := time.Now().Add(notPlayedWait)
-	for {
-		if played, playedID := c.masters.played(entry.source.media); played != nil {
-			entry, id = played, playedID
-			break
-		}
-		if time.Now().After(deadline) {
-			return nil, ErrNotPlayed
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(notPlayedPoll):
-		}
+	if _, err := entry.playlist(ctx); err != nil {
+		return nil, fmt.Errorf("master: %w", err)
 	}
 	source := entry.source
 	quality := source.lowestQuality()

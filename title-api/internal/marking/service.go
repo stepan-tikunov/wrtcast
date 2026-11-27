@@ -65,6 +65,9 @@ var ErrInvalidKey = errors.New("the Claude API refused the key")
 type Source interface {
 	Fetch(ctx context.Context, rawURL string) ([]byte, error)
 	VideoSegments(ctx context.Context, master string) ([]provider.VideoSegment, error)
+	// Prepare makes an episode ready to mark: its video and subtitles, and
+	// what to do once marked.
+	Prepare(ctx context.Context, e provider.UnmarkedEpisode) (provider.UnmarkedEpisode, func(), error)
 }
 
 // Service marks episodes in the background, one at a time.
@@ -289,10 +292,9 @@ func (s *Service) markEpisode(ctx context.Context, source Source, e provider.Unm
 		log.Printf("marking %s: no subtitles to mark by", name)
 		s.keepTried(ctx, e, stateNoSubtitles, err, time.Time{})
 		return
-	// An alternative source not played (a page's streams asked for ahead)
-	// or a CDN that blocks the relay for now is no fault of the episode:
-	// it is marked with a playback later.
-	case errors.Is(err, provider.ErrNotPlayed), errors.Is(err, provider.ErrCDNBlocked):
+	// A CDN that blocks the relay for now is no fault of the episode: it is
+	// marked with a playback later.
+	case errors.Is(err, provider.ErrCDNBlocked):
 		log.Printf("marking %s: %v", name, err)
 		return
 	// A refused key, a spent balance, a limit or an overloaded API is no
@@ -345,6 +347,11 @@ func (s *Service) mark(ctx context.Context, source Source, client anthropic.Clie
 			})
 		},
 	}
+	e, done, err := source.Prepare(ctx, e)
+	if err != nil {
+		return nil, 0, m, marker.Result{}, fmt.Errorf("prepare: %w", err)
+	}
+	defer done()
 	segments, err := source.VideoSegments(ctx, e.Master)
 	if err != nil {
 		return nil, 0, m, marker.Result{}, err

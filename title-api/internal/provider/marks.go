@@ -19,13 +19,16 @@ type Marks interface {
 }
 
 // UnmarkedEpisode is an episode without the primary player's sections:
-// its primary video and its subtitles.
+// its primary video and its subtitles, or the alternative player's.
 type UnmarkedEpisode struct {
 	Title     string
 	Season    int32
 	Episode   string
 	Master    string
 	Subtitles []SubtitleTrack
+	// The alternative player's URL, for an episode of its: its Master and
+	// Subtitles, relay links, are set by Prepare when not yet.
+	Player string
 }
 
 // VideoSegment is a segment of the lightest variant of a video: its URL,

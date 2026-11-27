@@ -253,9 +253,16 @@ func (c *Client) EpisodeStreams(
 		streams = append(streams, stream)
 	}
 	primaries, primaryErrors := len(streams), len(streamErrors)
+	// The first alternative player that has the episode, its streams from
+	// first, and the episodes after it of its catalog.
+	firstAlternative, firstPlayer := -1, ""
+	var alternativeNext []alternativeEpisode
 	for index, playerURL := range playerURLs {
 		result := <-alternatives[index]
 		alternative, alternativeErr := result.streams, result.err
+		if alternativeErr == nil && firstAlternative < 0 {
+			firstAlternative, firstPlayer, alternativeNext = len(streams), playerURL, result.next
+		}
 		if errors.Is(alternativeErr, ErrEpisodeNotFound) {
 			continue
 		}
@@ -268,12 +275,15 @@ func (c *Client) EpisodeStreams(
 		streams = append(streams, alternative...)
 	}
 	// No primary player plays the episode: its sections are title-api's
-	// own of the alternative player's video, or it is marked on it.
+	// own of the alternative player's video, or it is marked on it, and
+	// the ones after it.
 	if !unmarkedSeen && len(episodeSections) == 0 && len(streams) > 0 {
 		if marked, duration := c.marked(externalMovieID, seasonNumber, episodeNumber); len(marked) > 0 {
 			episodeSections, sectionsDuration = marked, duration
-		} else if e, ok := c.alternativeUnmarked(externalMovieID, seasonNumber, episodeNumber, streams); ok {
-			unmarkedEpisodes = []UnmarkedEpisode{e}
+		}
+		if firstAlternative >= 0 {
+			unmarkedEpisodes = c.alternativeUnmarkedEpisodes(externalMovieID, seasonNumber, episodeNumber,
+				streams[firstAlternative:], firstPlayer, alternativeNext)
 		}
 	}
 	if len(streams) > primaries {

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"testing"
 	"time"
@@ -34,20 +35,33 @@ func TestAlternativeMarking(t *testing.T) {
 		}
 	}
 
-	// Not played: no socket is opened for it, and marking waits no more.
-	wait, poll := notPlayedWait, notPlayedPoll
-	notPlayedWait, notPlayedPoll = 30*time.Millisecond, 10*time.Millisecond
-	_, err = client.VideoSegments(ctx, master)
-	notPlayedWait, notPlayedPoll = wait, poll
-	if !errors.Is(err, ErrNotPlayed) {
-		t.Fatalf("unplayed: %v", err)
+	// The router doesn't play it: title-api asks for a source of its own,
+	// resolves it and ends it once marked; the router's is left be.
+	wait, poll := routerWait, routerPoll
+	routerWait, routerPoll = 30*time.Millisecond, 10*time.Millisecond
+	defer func() { routerWait, routerPoll = wait, poll }()
+	_, playbacks, _ := fake.counts()
+	own, done, err := client.Prepare(ctx, UnmarkedEpisode{Title: "title", Master: master, Player: fake.url()})
+	ownID, _ := client.mediaID(own.Master)
+	if _, after, _ := fake.counts(); err != nil || own.Master == master || ownID == "" || after != playbacks+1 {
+		t.Fatalf("prepared %+v, %v", own, err)
 	}
-	if _, playbacks, cdnRequests := fake.counts(); playbacks != 1 || cdnRequests != 0 {
-		t.Fatalf("unplayed: %d playbacks, %d CDN requests", playbacks, cdnRequests)
+	if entry, _ := client.masters.entry(id); entry.resolved() {
+		t.Fatal("the router's source resolved")
 	}
+	if entry, _ := client.masters.entry(ownID); !entry.resolved() {
+		t.Fatal("its own not resolved")
+	}
+	done()
 
+	// Played by the router: its source is taken as it is, and not ended.
 	if _, err := client.MasterPlaylist(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	if again, done, err := client.Prepare(ctx, UnmarkedEpisode{Title: "title", Master: master, Player: fake.url()}); err != nil || again.Master != master {
+		t.Fatalf("again %+v, %v", again, err)
+	} else {
+		done()
 	}
 	segments, err := client.VideoSegments(ctx, master)
 	short := "https://api.example.com/v1/media/" + id + "/quality/480/part/0/seg-0.ts"
@@ -64,6 +78,24 @@ func TestAlternativeMarking(t *testing.T) {
 	}
 	if _, err := client.Fetch(ctx, "https://api.example.com/v1/media/"+id+"/quality/480/part/9/seg-9.ts"); !errors.Is(err, ErrMasterNotFound) {
 		t.Fatalf("part 9: %v", err)
+	}
+
+	// An episode ahead has no source yet: its playback is asked for.
+	_, playbacks, _ = fake.counts()
+	ahead, done, err := client.Prepare(ctx, UnmarkedEpisode{Title: "title", Player: fake.url()})
+	if _, after, _ := fake.counts(); err != nil || after != playbacks+1 || ahead.Master == "" || ahead.Master == master {
+		t.Fatalf("ahead %+v, %v, %d playbacks", ahead, err, after-playbacks)
+	}
+	if aheadID, ok := client.mediaID(ahead.Master); !ok {
+		t.Fatalf("ahead master %q", ahead.Master)
+	} else if entry, _ := client.masters.entry(aheadID); !entry.resolved() {
+		t.Fatal("ahead not resolved")
+	}
+	done()
+
+	// A primary player's episode is ready as it is.
+	if primary, _, err := client.Prepare(ctx, UnmarkedEpisode{Master: "https://cdn.example.com/master.m3u8"}); err != nil || primary.Master != "https://cdn.example.com/master.m3u8" {
+		t.Fatalf("primary %+v, %v", primary, err)
 	}
 
 	cdn := fake.cdn.URL + "/sub.vtt?t=1"
@@ -105,3 +137,22 @@ func (m *durationMarks) Sections(string, int32, string) ([]Section, float64) {
 }
 
 func (m *durationMarks) Unmarked([]UnmarkedEpisode) {}
+
+// The episodes after one in the alternative player's catalog: by season,
+// then number, those with a file alone.
+func TestAlternativeCatalogAfter(t *testing.T) {
+	t.Parallel()
+	catalog := alternativeCatalog{Type: "serial", All: []byte(`{
+		"1":{"1":{"t":{"id":11}},"2":{"t":{"id":12}},"10":{"t":{"id":110}},"3":{"t":{"id":0}}},
+		"2":{"1":{"a":{"id":0},"b":{"id":21}}},"x":{"1":{"t":{"id":9}}}}`)}
+	got := fmt.Sprint(catalog.after(1, "2", 2))
+	if got != "[{1 10} {2 1}]" {
+		t.Fatalf("after 1:2 = %s", got)
+	}
+	if got := catalog.after(2, "1", 2); len(got) != 0 {
+		t.Fatalf("after the last = %v", got)
+	}
+	if got := catalog.after(5, "1", 2); got != nil {
+		t.Fatalf("after one not there = %v", got)
+	}
+}

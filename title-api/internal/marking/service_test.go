@@ -175,6 +175,10 @@ func (f fakeSource) VideoSegments(context.Context, string) ([]provider.VideoSegm
 	return nil, nil
 }
 
+func (f fakeSource) Prepare(_ context.Context, e provider.UnmarkedEpisode) (provider.UnmarkedEpisode, func(), error) {
+	return e, func() {}, nil
+}
+
 func TestSubtitlesPrefersFullEnglish(t *testing.T) {
 	full := "WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nOne\n\n00:01:30.000 --> 00:01:32.000\nTwo\n\n00:03:00.000 --> 00:03:02.000\nThree\n"
 	// The Russian track has a line more.

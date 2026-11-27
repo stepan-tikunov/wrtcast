@@ -440,10 +440,12 @@ func (player *alternativePlayer) startupRequests(ready time.Time) {
 	}
 }
 
-// alternativeResult is what alternativeStreams answered of one player.
+// alternativeResult is what alternativeStreams answered of one player,
+// and the episodes after the one asked for in its catalog (unmarkedAhead).
 type alternativeResult struct {
 	streams []MovieStream
 	err     error
+	next    []alternativeEpisode
 }
 
 // startAlternatives asks each alternative player of a title's page for its
@@ -455,8 +457,12 @@ func (c *Client) startAlternatives(ctx context.Context, title string, playerURLs
 	for index, playerURL := range playerURLs {
 		results[index] = make(chan alternativeResult, 1)
 		go func() {
-			streams, err := c.alternativeStreams(ctx, title, playerURL, season, episode)
-			results[index] <- alternativeResult{streams: streams, err: err}
+			streams, player, err := c.alternativeStreamsOf(ctx, title, playerURL, season, episode)
+			result := alternativeResult{streams: streams, err: err}
+			if err == nil && episode != "" {
+				result.next = player.catalog.after(season, episode, unmarkedAhead)
+			}
+			results[index] <- result
 		}()
 	}
 	return results
@@ -465,24 +471,30 @@ func (c *Client) startAlternatives(ctx context.Context, title string, playerURLs
 // alternativeStreams are the sources of the title's (title, its id)
 // movie, or its season's episode, of the alternative player at rawPlayerURL.
 func (c *Client) alternativeStreams(ctx context.Context, title, rawPlayerURL string, season int32, episode string) ([]MovieStream, error) {
+	streams, _, err := c.alternativeStreamsOf(ctx, title, rawPlayerURL, season, episode)
+	return streams, err
+}
+
+// alternativeStreamsOf is alternativeStreams, and the player loaded.
+func (c *Client) alternativeStreamsOf(ctx context.Context, title, rawPlayerURL string, season int32, episode string) ([]MovieStream, *alternativePlayer, error) {
 	player, err := c.loadAlternativePlayer(ctx, rawPlayerURL)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	file, err := player.catalog.selectedFile(season, episode)
 	if err != nil {
-		return nil, err
+		return nil, player, err
 	}
 
 	playback, err := c.requestAlternativePlayback(ctx, player, file.ID, false, false)
 	if err != nil {
-		return nil, err
+		return nil, player, err
 	}
 	streams := c.alternativePlaybackStreams(player, file, playback, Video{Title: title, Season: season, Episode: episode})
 	if len(streams) == 0 {
-		return nil, fmt.Errorf("none of %d sources has a quality", len(playback.HLSSource))
+		return nil, player, fmt.Errorf("none of %d sources has a quality", len(playback.HLSSource))
 	}
-	return streams, nil
+	return streams, player, nil
 }
 
 // requestAlternativePlayback asks the player for the signed links of a file

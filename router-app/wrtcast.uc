@@ -1207,14 +1207,12 @@ function progress_row(id, ep) {
 	return x;
 }
 
-// Streams of a movie, or of an episode when season is given. A series
-// never watched, or saved to watch, is told to title-api as played first:
-// it marks the episodes of those (see /marking).
+// Streams of a movie, or of an episode when season is given. Every series
+// is told to title-api as played first, one watched long since too: it
+// marks the episodes of those (see /marking).
 function streams(id, season, episode) {
-	let first = !title_row(id) || !!sql_row('SELECT 1 AS x FROM saved WHERE id = ?', id);
 	let r = api(`/v1/titles/${id}/playback-streams` + (season == null ? '' :
-		`?season_number=${season}&episode_number=${urlenc(episode)}` +
-		(first ? '&first_play=true' : '')));
+		`?season_number=${season}&episode_number=${urlenc(episode)}&first_play=true`));
 	return map(r.streams ?? [], (s, i) => ({
 		index: i,
 		name: s.name || `Плеер ${i + 1}`,
