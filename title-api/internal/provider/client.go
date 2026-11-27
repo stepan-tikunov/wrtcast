@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -99,6 +100,7 @@ func (c *Client) Streams(ctx context.Context, externalMovieID string) ([]MovieSt
 		stream.Name = primaryStreamName(index, len(embedURLs))
 		streams = append(streams, stream)
 	}
+	primaries, primaryErrors := len(streams), len(streamErrors)
 	for index, playerURL := range playerURLs {
 		result := <-alternatives[index]
 		if errors.Is(result.err, ErrEpisodeNotFound) {
@@ -109,6 +111,9 @@ func (c *Client) Streams(ctx context.Context, externalMovieID string) ([]MovieSt
 			continue
 		}
 		streams = append(streams, result.streams...)
+	}
+	if len(streams) > primaries {
+		logPrimaries(externalMovieID, len(embedURLs), primaries, streamErrors[:primaryErrors])
 	}
 	if len(streams) == 0 {
 		if seriesEmbeds+seriesPlayers > 0 && seriesEmbeds == len(embedURLs) {
@@ -221,6 +226,19 @@ func (c *Client) streamFromHLS(
 	stream, err := parseMaster(masterURL, string(masterBody), audioNames, subtitles)
 	stream.MasterPlaylist = string(masterBody)
 	return stream, err
+}
+
+// logPrimaries tells why a title played by its alternative players has
+// no primary ones, or fewer than its page names: none named, or each
+// one's error. The errors are dropped once an alternative player plays,
+// and title-api marks the primary players' videos alone.
+func logPrimaries(title string, named, played int, failures []error) {
+	switch {
+	case named == 0:
+		log.Printf("primary players of %s: none on the page", title)
+	case played < named:
+		log.Printf("primary players of %s: %d of %d played: %v", title, played, named, errors.Join(failures...))
+	}
 }
 
 func appendDynamicMarker(hlsURL, marker string) string {

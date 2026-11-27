@@ -252,6 +252,7 @@ func (c *Client) EpisodeStreams(
 		}
 		streams = append(streams, stream)
 	}
+	primaries, primaryErrors := len(streams), len(streamErrors)
 	for index, playerURL := range playerURLs {
 		result := <-alternatives[index]
 		alternative, alternativeErr := result.streams, result.err
@@ -265,6 +266,9 @@ func (c *Client) EpisodeStreams(
 		episodeFound = true
 		seriesEmbeds++
 		streams = append(streams, alternative...)
+	}
+	if len(streams) > primaries {
+		logPrimaries(fmt.Sprintf("%s s%de%s", externalMovieID, seasonNumber, episodeNumber), len(embedURLs), primaries, streamErrors[:primaryErrors])
 	}
 	if len(streams) > 0 {
 		if providerMarked && len(unmarkedEpisodes) > 0 && unmarkedEpisodes[0].Season == seasonNumber && unmarkedEpisodes[0].Episode == episodeNumber {
