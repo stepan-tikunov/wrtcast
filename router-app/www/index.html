@@ -3866,16 +3866,26 @@ function showTime() {
   showMusic(t);
 }
 
+// A skip of the recap or the intro (and what runs on right after them)
+// lands SKIP_SHORT seconds before their end, as the router's does: a mark
+// a little off cut the sound of the episode's first words.
+const SKIP_SHORT = 5;
+function skipTo(secs, sec) {
+  let end = sec.end;
+  for (const y of secs) if (y.kind != 'credits' && y.skip && y.start > sec.start && y.start - end <= 1) end = y.end;
+  return Math.max(sec.start, end - SKIP_SHORT);
+}
+
 // The recap or the intro playing now gets a button that skips it, unless
 // the router skips it itself (autoskip), which it doesn't once rewound into.
 function showSkip(t) {
   const n = st?.now, secs = n?.sections || [];
-  const i = secs.findIndex(x => x.kind != 'credits' && x.skip && t >= x.start && t < x.end - 1);
+  const i = secs.findIndex(x => x.kind != 'credits' && x.skip && t >= x.start && t < skipTo(secs, x) - 1);
   const b = $('skipb');
   b.hidden = i < 0 || (n.autoskip && !n.skipped?.includes(i));
   if (b.hidden) return;
   b.textContent = secs[i].kind == 'recap' ? 'Пропустить повтор' : 'Пропустить заставку';
-  b.dataset.to = secs[i].end;
+  b.dataset.to = skipTo(secs, secs[i]);
 }
 
 // The line under the title: the episode of a series.
@@ -4988,9 +4998,8 @@ function lpShowTime() {
   // episode offer the next one.
   const sec = lp.sections.find(x => t >= x.start - 0.5 && t < x.end - 1);
   let pill = null;
-  if (sec && sec.kind != 'credits' && sec.skip) {
-    let to = sec.end;
-    for (const y of lp.sections) if (y.kind != 'credits' && y.skip && y.start > sec.start && y.start - to <= 1) to = y.end;
+  const to = sec && sec.kind != 'credits' && sec.skip ? skipTo(lp.sections, sec) : null;
+  if (to != null && t < to - 1) {
     if (lp.autoskip && !lpSkipped.has(sec.start) && !lpv.paused) {
       lpSkipped.add(sec.start);
       lpv.currentTime = to;

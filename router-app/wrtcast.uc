@@ -819,22 +819,35 @@ function sections_of(now, dur) {
 	return r;
 }
 
+// A skip lands SKIP_SHORT seconds before the end of the recap and the
+// intro, and the next episode starts NEXT_LATE seconds into the credits:
+// a mark a little off cut the sound of the episode's first or last words.
+const SKIP_SHORT = 5, NEXT_LATE = 5;
+
+// Where a skip of the recap or the intro list[i] (and what runs on right
+// after them) lands: { to, idx, their indexes }.
+function skip_of(list, i) {
+	let x = list[i], end = x.end, idx = [i];
+	for (let j = i + 1; j < length(list); j++) {
+		let y = list[j];
+		if (y.kind == 'credits' || !y.skip || y.start - end > 1)
+			break;
+		end = y.end;
+		push(idx, j);
+	}
+	return { to: max(x.start, end - SKIP_SHORT), idx };
+}
+
 // The skippable recap and intro (and what runs on right after them) that
-// pos is within, among list: { to, their end, idx, their indexes }; null
-// for none. As due skips them.
+// pos is within, before where their skip lands, among list: { to, where it
+// lands, idx, their indexes }; null for none. As due skips them.
 function skips_at(list, pos) {
 	for (let i, x in list) {
-		if (x.kind == 'credits' || !x.skip || pos < x.start - 0.5 || pos >= x.end - 1)
+		if (x.kind == 'credits' || !x.skip || pos < x.start - 0.5)
 			continue;
-		let d = { to: x.end, idx: [i] };
-		for (let j = i + 1; j < length(list); j++) {
-			let y = list[j];
-			if (y.kind == 'credits' || !y.skip || y.start - d.to > 1)
-				break;
-			d.to = y.end;
-			push(d.idx, j);
-		}
-		return d;
+		let d = skip_of(list, i);
+		if (pos < d.to - 1)
+			return d;
 	}
 	return null;
 }
@@ -887,17 +900,10 @@ function due(now, m, done) {
 	let hold = !!aligned(now, true)?.aligning;
 	let list = sections_of(now, +(m.duration ?? 0)), best = null;
 	for (let i, x in list) {
-		let d = null;
+		let d = null, at = x.start;
 		if (x.kind != 'credits' && x.skip && now.autoskip && !done?.[i]) {
-			d = { act: 'skip', to: x.end, idx: [i] };
-			for (let j = i + 1; j < length(list); j++) {
-				let y = list[j];
-				if (y.kind == 'credits' || !y.skip || y.start - d.to > 1)
-					break;
-				d.to = y.end;
-				push(d.idx, j);
-			}
-			// A second short of the end is not worth a seek.
+			d = { act: 'skip', ...skip_of(list, i) };
+			// A second short of where it lands is not worth a seek.
 			if (pos >= d.to - 1)
 				continue;
 		} else if (x.kind == 'credits' && x.skip && now.autonext && now.season != null &&
@@ -905,10 +911,11 @@ function due(now, m, done) {
 			if (pos >= x.end - 1)
 				continue;
 			d = { act: 'next' };
+			at = min(x.start + NEXT_LATE, x.end - 1);
 		} else {
 			continue;
 		}
-		d.in = max(0, (x.start - pos) / rate);
+		d.in = max(0, (at - pos) / rate);
 		if (hold && d.act == 'skip')
 			d.in = max(d.in, 1);
 		d.i = i;
