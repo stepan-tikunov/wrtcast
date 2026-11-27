@@ -77,13 +77,14 @@ func unmarked(title string, seasons []seriesSeason, season int32, episode series
 }
 
 // EpisodeToMark is the episode of a series, alone, if no primary player
-// marks it: as the first primary player that has it plays it.
+// marks it: as the first primary player that has it plays it, else the
+// first alternative player that has it.
 func (c *Client) EpisodeToMark(ctx context.Context, externalMovieID string, seasonNumber int32, episodeNumber string) ([]UnmarkedEpisode, error) {
 	episodeNumber = strings.TrimSpace(episodeNumber)
 	if seasonNumber < 0 || episodeNumber == "" {
 		return nil, fmt.Errorf("%w: season and episode are required", ErrEpisodeNotFound)
 	}
-	current, _, embedURLs, err := c.movieDocument(ctx, externalMovieID)
+	current, movieHTML, embedURLs, err := c.movieDocument(ctx, externalMovieID)
 	if err != nil {
 		return nil, err
 	}
@@ -112,13 +113,27 @@ func (c *Client) EpisodeToMark(ctx context.Context, externalMovieID string, seas
 			result = unmarked(externalMovieID, seasons, seasonNumber, episode, marker, 0)
 		}
 	}
+	if found {
+		return result, nil
+	}
+	// No primary player has it, or none answers: the first alternative
+	// player whose catalog has it, its source got once it is marked (see
+	// Prepare).
+	for _, playerURL := range alternativePlayerURLs(movieHTML, c.providerURL().Scheme) {
+		player, err := c.loadAlternativePlayer(ctx, playerURL)
+		if err != nil || !player.catalog.isSeries() {
+			continue
+		}
+		series = true
+		if _, err := player.catalog.selectedFile(seasonNumber, episodeNumber); err != nil {
+			continue
+		}
+		return []UnmarkedEpisode{{Title: externalMovieID, Season: seasonNumber, Episode: episodeNumber, Player: playerURL}}, nil
+	}
 	if !series {
 		return nil, ErrNotSeries
 	}
-	if !found {
-		return nil, fmt.Errorf("%w: season %d episode %s", ErrEpisodeNotFound, seasonNumber, episodeNumber)
-	}
-	return result, nil
+	return nil, fmt.Errorf("%w: season %d episode %s", ErrEpisodeNotFound, seasonNumber, episodeNumber)
 }
 
 // Fetch loads a URL of the provider's players or their CDN, with the

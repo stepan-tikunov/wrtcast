@@ -73,6 +73,16 @@ func TestAlternativePlayerFallback(t *testing.T) {
 		t.Fatalf("unexpected seasons: %+v", seasons)
 	}
 
+	// The primary player answers 422: the episode to mark is the
+	// alternative player's.
+	if episodes, err := client.EpisodeToMark(ctx, seriesID, 1, "2"); err != nil || len(episodes) != 1 ||
+		episodes[0].Season != 1 || episodes[0].Episode != "2" || !strings.HasPrefix(episodes[0].Player, player.URL) || episodes[0].Master != "" {
+		t.Fatalf("EpisodeToMark = %+v, %v", episodes, err)
+	}
+	if _, err := client.EpisodeToMark(ctx, seriesID, 1, "9"); !errors.Is(err, ErrEpisodeNotFound) {
+		t.Fatalf("EpisodeToMark of none = %v", err)
+	}
+
 	_, page, _, err = client.movieDocument(ctx, client.ExternalTitleID("42185"))
 	if err != nil {
 		t.Fatal(err)
