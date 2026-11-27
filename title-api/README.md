@@ -397,6 +397,9 @@ grpcurl -plaintext \
   баланс, лимит) и сбой OpenSubtitles не считаются неудачей серии.
 - API Claude вызывается напрямую, мимо `HTTPS_PROXY`.
 
+Разметку одной серии можно забыть (`DELETE /v1/marking/{title}/{season}/{episode}`
+или `POST …/forget`): её разметят заново при следующем запуске.
+
 Каждый запрос к Claude — сопоставления с TMDB и разметки — пишется в
 таблицу `llm_requests` базы состояния (`internal/llmlog`): когда (`t`, unix),
 зачем (`purpose`: `tmdb`, `marking head` и т. д.) и для чего (`subject`:

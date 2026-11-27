@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -76,4 +77,23 @@ func known(language string) bool {
 		}
 	}
 	return false
+}
+
+// forgetMarkingHandler serves DELETE (or POST) /v1/marking/{title}/{season}/{episode}:
+// the episode's marking forgotten, to be marked again when played.
+func forgetMarkingHandler(marks *marking.Service) runtime.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request, pathParams map[string]string) {
+		season, err := strconv.ParseInt(pathParams["season"], 10, 32)
+		if err != nil || pathParams["title"] == "" || pathParams["episode"] == "" {
+			http.Error(response, "invalid episode", http.StatusBadRequest)
+			return
+		}
+		forgotten, err := marks.Forget(request.Context(), pathParams["title"], int32(season), pathParams["episode"])
+		if err != nil {
+			http.Error(response, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		response.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(response, "{\"forgotten\":%t}\n", forgotten)
+	}
 }

@@ -184,6 +184,8 @@ func run() error {
 	}{
 		{http.MethodGet, "/v1/posters", posterHandler(client)},
 		{http.MethodGet, "/v1/subtitles/{title}/{season}/{episode}/{file}", subtitlesHandler(subs)},
+		{http.MethodDelete, "/v1/marking/{title}/{season}/{episode}", forgetMarkingHandler(marks)},
+		{http.MethodPost, "/v1/marking/{title}/{season}/{episode}/forget", forgetMarkingHandler(marks)},
 		{http.MethodGet, "/v1/tmdb/images/{size}/{file}", tmdbImageHandler(images)},
 		{http.MethodGet, "/v1/media/{id}/master.m3u8", masterPlaylistHandler(client)},
 		{http.MethodGet, "/v1/media/{id}/headers", mediaHeadersHandler(client)},

@@ -123,3 +123,21 @@ func TestRetryIntroEnds(t *testing.T) {
 		t.Fatal("forgot twice")
 	}
 }
+
+func TestForget(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	ctx := context.Background()
+	if err := s.store.done(ctx, provider.UnmarkedEpisode{Title: "t", Season: 5, Episode: "1"}, nil, 1300, "m", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Forget(ctx, "t", 5, " 1 "); err != nil || !ok {
+		t.Fatalf("forget: %v, %v", ok, err)
+	}
+	if _, ok, _ := s.store.episode(ctx, "t", 5, "1"); ok {
+		t.Fatal("kept")
+	}
+	if ok, err := s.Forget(ctx, "t", 5, "1"); err != nil || ok {
+		t.Fatalf("forget none: %v, %v", ok, err)
+	}
+}

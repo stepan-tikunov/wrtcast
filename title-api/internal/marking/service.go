@@ -179,6 +179,12 @@ func (s *Service) Opened(ctx context.Context, title string) {
 	}
 }
 
+// Forget forgets the marking of an episode, or that it failed: it is
+// marked again when played; false if there was none.
+func (s *Service) Forget(ctx context.Context, title string, season int32, episode string) (bool, error) {
+	return s.store.forget(ctx, title, season, strings.TrimSpace(episode))
+}
+
 // Sections are the sections marked of an episode and the duration of the
 // video they are marked on, if it is marked.
 func (s *Service) Sections(title string, season int32, number string) ([]provider.Section, float64) {

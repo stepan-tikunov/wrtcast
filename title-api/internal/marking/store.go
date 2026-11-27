@@ -191,3 +191,14 @@ func (s *store) tried(ctx context.Context, e provider.UnmarkedEpisode, state str
 		e.Title, e.Season, e.Episode, state, retry, reason.Error(), time.Now().Unix())
 	return err
 }
+
+// forget forgets what became of an episode: it is marked again when
+// played.
+func (s *store) forget(ctx context.Context, title string, season int32, episode string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM marking_episodes WHERE title = ? AND season = ? AND episode = ?", title, season, episode)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
