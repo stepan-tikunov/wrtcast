@@ -19,6 +19,10 @@ type ExternalSubtitles interface {
 	Find(ctx context.Context, title string, season int32, episode string) ([]func(context.Context) ([]byte, error), error)
 }
 
+// errExternal: the source of subtitles failed (a refusal, a limit, the
+// network), no fault of the episode's.
+var errExternal = errors.New("subtitles elsewhere")
+
 const (
 	// The files tried at most of an episode.
 	externalTries = 3
@@ -84,12 +88,12 @@ func (s *Service) externalCues(ctx context.Context, e provider.UnmarkedEpisode, 
 	}
 	files, err := ext.Find(ctx, e.Title, e.Season, e.Episode)
 	if err != nil {
-		return nil, fmt.Errorf("subtitles elsewhere: %w", err)
+		return nil, fmt.Errorf("%w: %w", errExternal, err)
 	}
 	for index, fetch := range files[:min(len(files), externalTries)] {
 		data, err := fetch(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("subtitles elsewhere: %w", err)
+			return nil, fmt.Errorf("%w: %w", errExternal, err)
 		}
 		cues, ok := fitCues(data, duration)
 		if !ok {

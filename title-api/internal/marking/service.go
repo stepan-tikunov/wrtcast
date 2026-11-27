@@ -39,10 +39,10 @@ const (
 	markTimeout = 30 * time.Minute
 	// The pause between two fetches of an episode's segments.
 	fetchPause = 500 * time.Millisecond
-	// An episode that failed is tried again so much later, four times as
-	// late each time, maxAttempts times in all.
-	retryAfter  = 30 * time.Minute
-	maxAttempts = 3
+	// An episode that failed is queued again so much later, twice as late
+	// each time, maxAttempts times in all.
+	retryAfter  = time.Minute
+	maxAttempts = 5
 )
 
 // The subtitles marked by, in order; then any other.
@@ -294,9 +294,9 @@ func (s *Service) markEpisode(ctx context.Context, source Source, e provider.Unm
 		log.Printf("marking %s: no subtitles to mark by", name)
 		s.keepTried(ctx, e, stateNoSubtitles, err, time.Time{})
 		return
-	// A CDN that blocks the relay for now is no fault of the episode: it is
-	// marked with a playback later.
-	case errors.Is(err, provider.ErrCDNBlocked):
+	// A CDN that blocks the relay for now, or a source of subtitles that
+	// fails, is no fault of the episode: it is marked with a playback later.
+	case errors.Is(err, provider.ErrCDNBlocked), errors.Is(err, errExternal):
 		log.Printf("marking %s: %v", name, err)
 		return
 	// A refused key, a spent balance, a limit or an overloaded API is no
@@ -314,9 +314,14 @@ func (s *Service) markEpisode(ctx context.Context, source Source, e provider.Unm
 		kept, _, _ := s.store.episode(ctx, e.Title, e.Season, e.Episode)
 		retryAt := time.Time{}
 		if kept.attempts+1 < maxAttempts {
-			retryAt = time.Now().Add(retryAfter << (2 * kept.attempts))
+			retryAt = time.Now().Add(retryAfter << kept.attempts)
 		}
 		s.keepTried(ctx, e, stateFailed, err, retryAt)
+		if !retryAt.IsZero() {
+			// Queued again once due, while marking is on; a restart leaves
+			// it to the next playback.
+			time.AfterFunc(time.Until(retryAt)+time.Second, func() { s.Unmarked([]provider.UnmarkedEpisode{e}) })
+		}
 		s.setError(ctx, err.Error())
 		return
 	}
